@@ -86,6 +86,17 @@ the shapes are not clustered.
 
 
   
+### clusterMinPoints
+
+```tsx
+number
+```
+Specifies the minimum number of points to form a cluster if clustering is enabled.
+The default value is 2. It is applied when the source is added to the map; changing it
+later requires remounting the ShapeSource.
+
+[Earthquakes](../examples/SymbolCircleLayer/Earthquakes)
+  
 ### clusterProperties
 
 ```tsx
@@ -103,6 +114,16 @@ Has the form `{ "property_name": [operator, map_expression]}`, where
 Example: `{ "resultingSum": [["+", ["accumulated"], ["get", "resultingSum"]], ["get", "scalerank"]] }`
 
 
+  
+### promoteId
+
+```tsx
+string | Expression
+```
+A feature property to use as the feature id, for example with `setFeatureState`.
+Either a property name or an expression that evaluates to the id.
+
+[Feature State](../examples/V10/FeatureState)
   
 ### maxZoomLevel
 
@@ -184,7 +205,7 @@ type Hitbox = {
   height: number; /* `height` of hitbox */
 }
 ```
-Overrides the default touch hitbox(44x44 pixels) for the source layers
+Overrides the default touch hitbox (44x44 points) for the source layers
 
 
   
@@ -253,7 +274,55 @@ const collection = await shapeSource.getClusterChildren(clusterId);
 ```
 
 
-### onPress(event)
+### addFeatures(features)
+
+Adds features to the source without resending its `shape`, using the Mapbox SDK's partial<br/>GeoJSON update. The source keeps the change until the next `shape`.<br/><br/>Every feature of the source needs a unique `id`, or a `promoteId` property. The promise<br/>resolves once the map has the call; the map applies it later. If a feature id is refused, for<br/>example an added id that already exists, the map stops that call there: it keeps the features<br/>before that id, but shows them only with the next accepted change. The error, naming that id,<br/>is reported by `MapView#onMapLoadingError` with type `source` and logged as a Mapbox error,<br/>which development builds show in LogBox. Calls apply in order with each other and with `shape`<br/>changes, with two exceptions: on Android a call made in the frame a new `shape` renders in can<br/>reach the map before it and be replaced, and on iOS a `url` change doesn't wait for pending<br/>calls. For changes to paint properties alone, `MapView#setFeatureState` is cheaper.
+
+#### arguments
+| Name | Type | Required | Description  |
+| ---- | :--: | :------: | :----------: |
+| `features` | `Array` | `Yes` | The features to add. |
+
+
+
+```javascript
+await shapeSource.addFeatures([{ type: 'Feature', id: 'a', properties: {}, geometry }]);
+```
+
+
+[Partial feature updates](../examples/SymbolCircleLayer/PartialFeatureUpdates)### updateFeatures(features)
+
+Replaces features of the source by id, without resending its `shape`. A missing id stops the<br/>call there. See `addFeatures` for the requirements and errors.
+
+#### arguments
+| Name | Type | Required | Description  |
+| ---- | :--: | :------: | :----------: |
+| `features` | `Array` | `Yes` | The new features, the id selects the feature to replace. |
+
+
+
+```javascript
+await shapeSource.updateFeatures([{ type: 'Feature', id: 'a', properties: { v: 1 }, geometry }]);
+```
+
+
+[Partial feature updates](../examples/SymbolCircleLayer/PartialFeatureUpdates)### removeFeatures(featureIds)
+
+Removes features from the source by id, without resending its `shape`. A missing id stops the<br/>call there. See `addFeatures` for the requirements and errors.
+
+#### arguments
+| Name | Type | Required | Description  |
+| ---- | :--: | :------: | :----------: |
+| `featureIds` | `Array` | `Yes` | The ids of the features to remove. |
+
+
+
+```javascript
+await shapeSource.removeFeatures(['a']);
+```
+
+
+[Partial feature updates](../examples/SymbolCircleLayer/PartialFeatureUpdates)### onPress(event)
 
 
 

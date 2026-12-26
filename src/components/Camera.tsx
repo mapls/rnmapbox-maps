@@ -93,6 +93,7 @@ interface NativeCameraStop {
   paddingBottom?: number;
   duration?: number;
   mode?: NativeAnimationMode;
+  easing?: CameraAnimationEasing;
 }
 
 export interface CameraRef {
@@ -147,12 +148,23 @@ export type CameraStop = {
   pitch?: number;
   /** The zoom level of the map. */
   zoomLevel?: number;
-  /** The viewport padding in points. */
-  padding?: CameraPadding;
+  /** The viewport padding in points. An omitted edge keeps its current padding. */
+  padding?: {
+    /** Left padding in points */
+    paddingLeft?: number;
+    /** Right padding in points */
+    paddingRight?: number;
+    /** Top padding in points */
+    paddingTop?: number;
+    /** Bottom padding in points */
+    paddingBottom?: number;
+  };
   /** The duration the map takes to animate to a new configuration. */
   animationDuration?: number;
   /** The easing or path the camera uses to animate to a new configuration. */
   animationMode?: CameraAnimationMode;
+  /** The timing curve for a `flyTo` animation. Omit it to keep the platform default. */
+  animationEasing?: CameraAnimationEasing;
 };
 
 export type CameraFollowConfig = {
@@ -235,6 +247,13 @@ export type CameraAnimationMode =
   | 'moveTo'
   | 'none';
 
+/** Named cubic Bézier curves that match the Mapbox iOS `TimingCurve` presets. */
+export type CameraAnimationEasing =
+  | 'linear'
+  | 'easeIn'
+  | 'easeOut'
+  | 'easeInOut';
+
 /**
  * Controls the perspective from which the user sees the map.
  *
@@ -266,6 +285,7 @@ export const Camera = memo(
         padding,
         animationDuration,
         animationMode,
+        animationEasing,
         minZoomLevel,
         maxZoomLevel,
         maxBounds,
@@ -316,6 +336,8 @@ export const Camera = memo(
             _nativeStop.mode = nativeAnimationMode(stop.animationMode);
           if (stop.animationDuration !== undefined)
             _nativeStop.duration = stop.animationDuration;
+          if (stop.animationEasing !== undefined)
+            _nativeStop.easing = stop.animationEasing;
 
           if (stop.centerCoordinate) {
             _nativeStop.centerCoordinate = JSON.stringify(
@@ -409,6 +431,7 @@ export const Camera = memo(
           padding,
           animationDuration,
           animationMode,
+          animationEasing,
         });
       }, [
         centerCoordinate,
@@ -419,6 +442,7 @@ export const Camera = memo(
         padding,
         animationDuration,
         animationMode,
+        animationEasing,
         buildNativeStop,
       ]);
 

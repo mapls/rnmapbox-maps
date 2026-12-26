@@ -1,12 +1,19 @@
 package com.rnmapbox.rnmbx.components.location
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
+import android.os.Handler
+import android.os.Looper
 import androidx.lifecycle.Lifecycle
+import com.mapbox.common.location.LocationError
+import com.mapbox.geojson.Point
 import com.mapbox.maps.extension.style.expressions.dsl.generated.interpolate
 import com.mapbox.maps.plugin.LocationPuck2D
+import com.mapbox.maps.plugin.locationcomponent.LocationConsumer
+import com.mapbox.maps.plugin.locationcomponent.LocationProvider
 import com.mapbox.maps.plugin.locationcomponent.location
 import com.rnmapbox.rnmbx.R
 import com.rnmapbox.rnmbx.components.mapview.RNMBXMapView
@@ -24,7 +31,11 @@ import com.rnmapbox.rnmbx.v11compat.location.PuckBearing
  * LocationComponentManager attempts to separate that, so that Camera can ask for location tracking independent of display of user current location.
  * And NativeUserLocation can ask for display of user's current location - independent of Camera's user tracking.
  */
-class LocationComponentManager(mapView: RNMBXMapView, context: Context) {
+class LocationComponentManager(
+    mapView: RNMBXMapView,
+    context: Context,
+    private val locationManager: LocationManager = LocationManager.getInstance(context),
+) {
     private val MAPBOX_BLUE_COLOR = Color.parseColor("#4A90E2")
 
     var mMapView = mapView
@@ -40,11 +51,25 @@ class LocationComponentManager(mapView: RNMBXMapView, context: Context) {
         scale = 1.0,
     )
 
-    private var mLocationManager: LocationManager = LocationManager.getInstance(context)
-
     private var mNeedsFullUpdate = true
 
     private var mLocationManagerStarted = false
+
+    private val mHandler = Handler(Looper.getMainLooper())
+    private var mHeldProvider: LocationProvider? = null
+    private val mHoldConsumer = object : LocationConsumer {
+        override fun onLocationUpdated(vararg location: Point, options: (ValueAnimator.() -> Unit)?) {}
+        override fun onBearingUpdated(vararg bearing: Double, options: (ValueAnimator.() -> Unit)?) {}
+        override fun onPuckLocationAnimatorDefaultOptionsUpdated(options: ValueAnimator.() -> Unit) {}
+        override fun onPuckBearingAnimatorDefaultOptionsUpdated(options: ValueAnimator.() -> Unit) {}
+        override fun onHorizontalAccuracyRadiusUpdated(vararg radius: Double, options: (ValueAnimator.() -> Unit)?) {}
+        override fun onPuckAccuracyRadiusAnimatorDefaultOptionsUpdated(options: ValueAnimator.() -> Unit) {}
+        override fun onError(error: LocationError) {}
+    }
+    private val mReleaseHeldProvider = Runnable {
+        mHeldProvider?.unRegisterLocationConsumer(mHoldConsumer)
+        mHeldProvider = null
+    }
 
     data class State(
         val showUserLocation: Boolean,
@@ -84,7 +109,7 @@ class LocationComponentManager(mapView: RNMBXMapView, context: Context) {
     }
 
     private fun applyStateChanges(map: RNMBXMapView, oldState: State, newState: State, fullUpdate: Boolean) {
-        val mapView = map.mapView
+        val mapView = map.mapPlugins
         if (map.getLifecycleState() != Lifecycle.State.STARTED && map.getLifecycleState() != Lifecycle.State.INITIALIZED) {
             // In case lifecycle was already stopped, so we're part of shutdown, do not call updateSettings as it'll just restart
             // the loationComponent that will not be stopped. See https://github.com/mapbox/mapbox-maps-android/issues/2017
@@ -92,6 +117,9 @@ class LocationComponentManager(mapView: RNMBXMapView, context: Context) {
                 stopLocationManager()
             }
             return
+        }
+        if (oldState.enabled && !newState.enabled) {
+            holdLocationProviderBriefly()
         }
         mapView.location.updateSettings {
             enabled = newState.enabled
@@ -161,29 +189,29 @@ class LocationComponentManager(mapView: RNMBXMapView, context: Context) {
 
     private fun startLocationManager() {
         if (!mLocationManagerStarted) {
-            mLocationManager.startCounted()
+            locationManager.startCounted()
             mLocationManagerStarted = true
         }
     }
 
     private fun stopLocationManager() {
         if (mLocationManagerStarted) {
-            mLocationManager.stopCounted()
+            locationManager.stopCounted()
             mLocationManagerStarted = false
         }
     }
 
     private fun useMapLocationProvider(mapView: RNMBXMapView) {
-        val provider = mapView.mapView.location.getLocationProvider()
+        val provider = mapView.mapPlugins.location.getLocationProvider()
         if (provider != null) {
-            mLocationManager.provider = provider
+            locationManager.provider = provider
         }
     }
 
 
-    fun showNativeUserLocation(showUserLocation: Boolean) {
+    fun showNativeUserLocation(showUserLocation: Boolean, visible: Boolean) {
         update {
-            it.copy(showUserLocation = showUserLocation, nativeUserLocation= showUserLocation)
+            it.copy(showUserLocation = showUserLocation && visible, nativeUserLocation = showUserLocation)
         }
     }
 
@@ -197,7 +225,32 @@ class LocationComponentManager(mapView: RNMBXMapView, context: Context) {
         update { it }
     }
 
+    // All maps share one Mapbox device location provider, and restarting it before its stop completes leaks a
+    // fusedLocationClientHandlerThread (#4225), so stay subscribed briefly in case another map takes over in the same frame.
+    private fun holdLocationProviderBriefly() {
+        if (mHeldProvider == null) {
+            val provider = mMapView.mapPlugins.location.getLocationProvider() ?: return
+            provider.registerLocationConsumer(mHoldConsumer)
+            mHeldProvider = provider
+        }
+        mHandler.removeCallbacks(mReleaseHeldProvider)
+        mHandler.postDelayed(mReleaseHeldProvider, PROVIDER_HOLD_MS)
+    }
+
+    fun onDetachedFromWindow() {
+        if (mState.enabled) {
+            holdLocationProviderBriefly()
+        }
+    }
+
     fun onDestroy() {
+        if (mState.enabled) {
+            holdLocationProviderBriefly()
+        }
         stopLocationManager();
+    }
+
+    companion object {
+        private const val PROVIDER_HOLD_MS = 1000L
     }
 }

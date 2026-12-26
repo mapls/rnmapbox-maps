@@ -8,7 +8,8 @@ import { MapView } from '@rnmapbox/maps';
 MapView
 
 ```
-MapView backed by Mapbox Native GL
+MapView renders an interactive Mapbox map in a React Native app on iOS and Android.
+It is the root component of a map: add a Camera, sources, layers, annotations and the user location as its children.
 
 ## props
 
@@ -100,6 +101,15 @@ Enable/Disable pitch on map
 number
 ```
 Maximum allowed pitch in degrees. Mirrors the Mapbox map option `maxPitch`.
+
+
+  
+### minPitch
+
+```tsx
+number
+```
+Minimum allowed pitch in degrees. Mirrors the Mapbox map option `minPitch`.
 
 
   
@@ -223,7 +233,7 @@ Add margins to the compass with x and y values
 ```tsx
 string
 ```
-[iOS, `mapbox` (v10) implementation only] A string referencing an image key. Requires an `Images` component.
+[`mapbox` (v10) implementation only] A string referencing an image key. Requires an `Images` component.
 
 [Ornaments](../examples/Map/Ornaments)
   
@@ -260,10 +270,26 @@ Set the scale bar distance units. Defaults to metric.
 ```tsx
 boolean
 ```
-[Android only] Enable/Disable use of GLSurfaceView instead of TextureView.
+[Android only] Enable/Disable use of GLSurfaceView instead of TextureView. Defaults to `true`, or to `false` when `transparent` is set.
+Only applies when the map is created.
 
-  _defaults to:_ `true`
 
+  
+### transparent
+
+```tsx
+boolean
+```
+Renders the map with a transparent background, so views behind the map show through wherever the style's background is transparent or semi-transparent.
+The style must provide that background itself, e.g. a `background` layer with `background-color: rgba(0,0,0,0)`; maps with regular Mapbox styles stay opaque.
+Snapshots taken with `takeSnap` keep the transparency.
+
+On Android this uses a TextureView, which is slower, uses more memory and lags one frame behind the rest of the UI. It only applies when the map is created and
+overrides `surfaceView={true}`.
+
+Globe fog and atmosphere may not composite correctly over a transparent background.
+
+[Transparent Map](../examples/Map/TransparentMap)
   
 ### requestDisallowInterceptTouchEvent
 
@@ -282,15 +308,67 @@ when embedded into a scroll view
 | {
     /** locale code like `es` or `current` for the device's current locale */
     locale: string;
-    /** layer id to localize. If not specified, all layers will be localized */
+    /** layer ids to localize. If not specified, all layers will be localized */
     layerIds?: string[];
   }
 | true
 ```
-[`mapbox` (v10) implementation only]
 Set map's label locale, e.g. `{ "locale": "es" }` will localize labels to Spanish, `{ "locale": "current" }` will localize labels to system locale.
+Labels are localized on the device for this map only, into `ar`, `de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `pt`, `ru`, `vi`, `zh-Hans` or `zh-Hant`, and not on the Standard style.
+For any language Mapbox supports and for the Standard style, use the app-wide `Mapbox.setLanguage`.
+Removing the prop stops localizing labels from the next style load.
 
 [Localize Labels](../examples/Map/LocalizeLabels)
+  
+### symbolScaleBehavior
+
+```tsx
+'system' | { fixed: number }
+```
+How map symbols (icons and text) scale with the system text size setting.
+`'system'` follows the device's text size, from 0.8x up to 2.0x for accessibility sizes.
+`{ fixed: number }` uses a constant scale factor, recommended range 0.8–2.0.
+Defaults to `{ fixed: 1.0 }`.
+
+@experimental Uses an experimental Mapbox API that may change in a future SDK release.
+
+[Symbol Scale Behavior](../examples/Map/SymbolScaleBehavior)
+  
+### styleGlyphURL
+
+```tsx
+string
+```
+Overrides the glyph URL of the style, so labels use fonts from another glyph server, e.g.
+`https://example.com/fonts/{fontstack}/{range}.pbf`. It is re-applied on every style load.
+Removing the prop restores the style's own glyphs from the next style load.
+
+@experimental Uses an experimental Mapbox API that may change in a future SDK release.
+
+
+  
+### debugOptions
+
+```tsx
+Array
+```
+Debug drawings of the native map, e.g. `['tileBorders', 'collision']`:
+- `tileBorders`: tile boundaries as red lines
+- `parseStatus`: tile coordinates (x/y/z) in the corner of each tile
+- `timestamps`: when each tile was loaded
+- `collision`: symbol collision boxes, for diagnosing label placement
+- `overdraw`: each draw as a translucent fill, so overdrawn areas stand out
+- `stencilClip`: the stencil buffer instead of the color buffer
+- `depthBuffer`: the depth buffer instead of the color buffer
+- `modelBounds`: bounding boxes of 3D models
+- `light`: the light conditions of each tile
+- `camera`: a view with the camera's center, zoom, bearing and pitch
+- `padding`: the camera padding frame
+- `terrainWireframe`, `layers2DWireframe`, `layers3DWireframe`: Android only, wireframes of terrain and of 2D and 3D layers
+
+Options a platform doesn't support are ignored there with a warning. An empty array or removing the prop turns all of them off.
+
+[Debug Options](../examples/Map/DebugOptions)
   
 ### gestureSettings
 
@@ -298,6 +376,12 @@ Set map's label locale, e.g. `{ "locale": "es" }` will localize labels to Spanis
 type GestureSettings = {
   doubleTapToZoomInEnabled: boolean; /* Whether double tapping the map with one touch results in a zoom-in animation. */
   doubleTouchToZoomOutEnabled: boolean; /* Whether single tapping the map with two touches results in a zoom-out animation. */
+  focalPoint: {x: number, y: number}; /* By default, gestures rotate and zoom around the center of the gesture. Set
+this property to rotate and zoom around a fixed point instead, given in
+points (iOS) / dp (Android) relative to the top-left of the map view.
+Applies to pinch, rotate, double-tap and two-finger tap zoom.
+On iOS, pinch ignores the focal point while `pinchPanEnabled` is `true` (the default),
+so set `pinchPanEnabled: false` to keep pinch anchored to it. */
   pinchPanEnabled: boolean; /* Whether pan/scroll is enabled for the pinch gesture. */
   pinchZoomEnabled: boolean; /* Whether zoom is enabled for the pinch gesture. */
   pinchZoomDecelerationEnabled: boolean; /* Whether a deceleration animation following a pinch-zoom gesture is enabled. True by default.
@@ -319,7 +403,7 @@ On android set to 0 to disable deceleration, and non zero to enabled it. */
 ```
 Gesture configuration allows to control the user touch interaction.
 
-
+[Gesture Focal Point](../examples/Map/GestureFocalPoint)
   
 ### onPress
 
@@ -327,6 +411,8 @@ Gesture configuration allows to control the user touch interaction.
 func
 ```
 Map press listener, called when a user presses the map.
+Single taps are reported only after the map rules out a double tap, so `onPress` fires a few hundred milliseconds after the touch.
+On iOS, setting both `doubleTapToZoomInEnabled` and `quickZoomEnabled` to `false` in `gestureSettings` removes most of this delay; on Android it doesn't.
 *signature:*`(feature:GeoJSON.Feature) =&gt; void`
 
 [Screen Coordinates](../examples/Map/ScreenCoordinates), [Show Click](../examples/Map/ShowClick)
@@ -361,6 +447,7 @@ This event is triggered whenever the currently displayed map region is about to 
 func
 ```
 This event is triggered whenever the currently displayed map region is changing.
+`properties.isUserInteraction` is deprecated, use CameraGestureObserver#onCameraChanged to tell user gestures from programmatic camera changes.
 
 - `feature`: `PointFeature`  - The geojson point feature at the camera center, properties contains zoomLevel, visibleBounds
 *signature:*`(feature:GeoJSON.Feature) =&gt; void`
@@ -436,7 +523,7 @@ This event is triggered when the map has failed to load a new map style. On v10 
 func
 ```
 This event is tiggered when there is an error during map load. V10 only, replaces onDidFailLoadingMap, might be called multiple times and not exclusive with onDidFinishLoadingMap.
-*signature:*`() =&gt; void`
+*signature:*`(payload:{error: string, type: union, tileId: string, sourceId: string}) =&gt; void`
 
 
   
@@ -754,7 +841,25 @@ await this._map.setSourceVisibility(false, 'composite', 'building')
 ```
 
 
-### setFeatureState(featureId, state, sourceId[, sourceLayerId])
+### setStyleLayerProperty(layerId, property, value)
+
+Sets a property of a style layer, e.g. one coming from `styleURL`.<br/>Mirrors the Mapbox SDK's `setStyleLayerProperty`; rejects if the layer or property is invalid.
+
+#### arguments
+| Name | Type | Required | Description  |
+| ---- | :--: | :------: | :----------: |
+| `layerId` | `string` | `Yes` | Style layer identifier. |
+| `property` | `string` | `Yes` | Layout or paint property name, e.g. `visibility` or `fill-color`. |
+| `value` | `NativeArg` | `Yes` | Property value, which can be an expression. |
+
+
+
+```javascript
+await this._map.setStyleLayerProperty('building', 'visibility', 'none')
+```
+
+
+[Style Layer Property](../examples/Map/StyleLayerProperty)### setFeatureState(featureId, state, sourceId[, sourceLayerId])
 
 Updates the state map of a feature within a style source.<br/><br/>Updates entries in the state map of a given feature within a style source.<br/>Only entries listed in the `state` will be updated.<br/>An entry in the feature state map that is not listed in `state` will retain its previous value.
 
