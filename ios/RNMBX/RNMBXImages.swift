@@ -44,11 +44,18 @@ open class RNMBXImages : UIView, RNMBXMapComponent {
   
   @objc public func addImageView(_ image: RNMBXImage) {
     imageViews.append(image)
+    // addImageViews only runs from addToMap, so wire an image mounted after that here
+    if style != nil {
+      image.images = self
+    }
   }
 
   @objc public func removeImageView(_ image: RNMBXImage) {
     imageViews.removeAll { $0 == image }
     image.images = nil
+    if let style = style {
+      removeImages(style: style, names: [image.name])
+    }
   }
 
   @objc open override func insertReactSubview(_ subview: UIView!, at atIndex: Int) {
@@ -68,7 +75,10 @@ open class RNMBXImages : UIView, RNMBXMapComponent {
   }
   
   // MARK: - RNMBXMapComponent
-  // Uses default implementation from RNMBXMapComponentProtocol extension (returns false)
+
+  public func waitForStyleLoad() -> Bool {
+    return true
+  }
 
   public func addToMap(_ map: RNMBXMapView, style: Style) {
     self.style = style
@@ -81,15 +91,30 @@ open class RNMBXImages : UIView, RNMBXMapComponent {
   }
   
   public func removeFromMap(_ map: RNMBXMapView, reason: RemovalReason) -> Bool {
+    map.images.removeAll { $0 === self }
+    if reason == .ViewRemoval, let style = style {
+      removeImages(style: style, names: Array(images.keys) + nativeImageInfos.map { $0.name } + imageViews.map { $0.name })
+    }
     self.style = nil
     imageManager = nil
-    // v10todo
     return true
+  }
+
+  // Another RNMBXImages providing the same name re-adds it via addMissingImageToStyle.
+  private func removeImages(style: Style, names: [String]) {
+    names.forEach { imageManager?.remove(name: $0) }
+    for name in names where hasImage(style: style, name: name) {
+      logged("RNMBXImages.removeImage: \(name)") {
+        try style.removeImage(withId: name)
+      }
+    }
   }
   
   func sameImage(oldValue: Any?, newValue: Any?) -> Bool {
     if let oldS = oldValue as? String, let newS = newValue as? String {
       return oldS == newS
+    } else if let oldD = oldValue as? NSDictionary, let newD = newValue as? NSDictionary {
+      return oldD.isEqual(newD)
     } else {
       return false
     }
@@ -113,20 +138,16 @@ open class RNMBXImages : UIView, RNMBXMapComponent {
     // See also: https://github.com/mapbox/mapbox-gl-native/pull/14253#issuecomment-478827792
     
     for name in images.keys {
-      let newImage = oldImages[name] == nil
-      if oldImages[name] == nil || loadedImages.contains(name) || !sameImage(oldValue: oldImages[name], newValue: images[name]) {
-        let addPlaceholder = oldImages[name] == nil
-        if !sameImage(oldValue: oldImages[name], newValue: images[name]) {
-          missingImages[name] = images[name]
-        } else {
-          if !hasImage(style: style, name: name) {
-            logged("RNMBXImages.addImagePlaceholder") {
-              try style.addImage(placeholderImage, id: name, stretchX: [], stretchY: [])
-              missingImages[name] = images[name]
-            }
-          }
+      let changed = !sameImage(oldValue: oldImages[name], newValue: images[name])
+      let reloadNeeded = changed || (loadedImages.contains(name) && !hasImage(style: style, name: name))
+      guard reloadNeeded else { continue }
+
+      if !hasImage(style: style, name: name) {
+        logged("RNMBXImages.addImagePlaceholder") {
+          try style.addImage(placeholderImage, id: name, stretchX: [], stretchY: [])
         }
       }
+      missingImages[name] = images[name]
     }
     
     if missingImages.count > 0 {
@@ -156,6 +177,10 @@ open class RNMBXImages : UIView, RNMBXMapComponent {
     if let image = images[imageName] {
       addImages(style: style, images: [imageName: image], oldImages: [:])
       return true
+    }
+
+    if let imageView = imageViews.first(where: { $0.name == imageName }), let image = imageView.image {
+      return addImage(name: imageName, image: image, sdf: imageView.sdf, stretchX: imageView.stretchX, stretchY: imageView.stretchY, content: imageView.content, log: "RNMBXImages.addMissingImageToStyle")
     }
     return false
   }
@@ -271,10 +296,7 @@ open class RNMBXImages : UIView, RNMBXMapComponent {
   }
   
   lazy var placeholderImage : UIImage = {
-    UIGraphicsBeginImageContextWithOptions(CGSize(width: 1, height: 1), false, 0.0)
-    let result = UIGraphicsGetImageFromCurrentImageContext()!
-    UIGraphicsEndImageContext()
-    return result
+    UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
   }()
 }
 
@@ -290,6 +312,7 @@ extension RNMBXImages : RNMBXImageSetter {
                             stretchY: RNMBXImages.convert(stretch: stretchY, scale: image.scale),
                             content: RNMBXImages.convert(content: content, scale: image.scale)
          )
+         imageManager?.resolve(name: name, image: image)
          return true
        } else {
          return false

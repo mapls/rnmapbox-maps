@@ -28,7 +28,12 @@ RCT_EXPORT_MODULE();
                     delegate:self
                     expectedClass:[RNMBXMapView class]
                     block:^(UIView *view) {
-                        block((RNMBXMapView *)view);
+                        RNMBXMapView *mapView = (RNMBXMapView *)view;
+                        if (!mapView.hasMap) {
+                            reject(methodName, @"The MapView has no map", nil);
+                            return;
+                        }
+                        block(mapView);
                     }
                     reject:reject
                     methodName:methodName];
@@ -118,6 +123,12 @@ RCT_EXPORT_METHOD(setSourceVisibility:(nonnull NSNumber*)viewRef visible:(BOOL)v
     [self withMapView:viewRef block:^(RNMBXMapView *view) {
         [view setSourceVisibilityWithVisible:visible sourceId:sourceId sourceLayerId:sourceLayerId resolver:resolve rejecter:reject];
     } reject:reject methodName:@"setSourceVisibility"];
+}
+
+RCT_EXPORT_METHOD(setStyleLayerProperty:(nonnull NSNumber*)viewRef layerId:(NSString *)layerId property:(NSString *)property value:(NSDictionary *)value resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {
+    [self withMapView:viewRef block:^(RNMBXMapView *view) {
+        [view setStyleLayerPropertyWithLayerId:layerId property:property value:value resolver:resolve rejecter:reject];
+    } reject:reject methodName:@"setStyleLayerProperty"];
 }
 
 RCT_EXPORT_METHOD(setFeatureState:(nonnull NSNumber*)viewRef featureId:(nonnull NSString *)featureId state:(nonnull NSDictionary<NSString*,id> *)state sourceId:(NSString *)sourceId sourceLayerId:(NSString *)sourceLayerId resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject) {

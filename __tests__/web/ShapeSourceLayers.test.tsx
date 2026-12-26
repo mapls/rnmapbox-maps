@@ -1,11 +1,8 @@
 import { act, render } from '@testing-library/react-native';
 
-// Import component files directly: src/web/index.tsx imports mapbox-gl CSS
-// which jest cannot parse
 import MapContext from '../../src/web/MapContext';
 import ShapeSource from '../../src/web/components/ShapeSource';
-import LineLayer from '../../src/web/components/LineLayer';
-import SymbolLayer from '../../src/web/components/SymbolLayer';
+import { LineLayer, SymbolLayer } from '../../src/web/components/layers';
 
 type StubMap = ReturnType<typeof createStubMap>;
 
@@ -46,6 +43,7 @@ const createStubMap = () => {
       if (index >= 0) layers.splice(index, 1);
       callOrder.push(`removeLayer:${id}`);
     }),
+    getTerrain: jest.fn(),
     isStyleLoaded: jest.fn(() => true),
     getStyle: jest.fn(() => ({ layers: [...layers] })),
     setLayoutProperty: jest.fn(),
@@ -89,13 +87,15 @@ const LINE: GeoJSON.Feature = {
 
 function JourneyLikeTree({
   map,
+  styleGeneration = 1,
   textOffset = [0, 0],
 }: {
   map: StubMap;
+  styleGeneration?: number;
   textOffset?: number[];
 }) {
   return (
-    <MapContext.Provider value={{ map: map as never }}>
+    <MapContext.Provider value={{ map: map as never, styleGeneration }}>
       <ShapeSource id="trail" shape={FC}>
         <LineLayer
           id="trail-line"
@@ -192,7 +192,7 @@ describe('web ShapeSource and layers', () => {
     // Same element structure on both renders so the source is updated in
     // place, not remounted
     const tree = (shape: GeoJSON.Feature | GeoJSON.FeatureCollection) => (
-      <MapContext.Provider value={{ map: map as never }}>
+      <MapContext.Provider value={{ map: map as never, styleGeneration: 1 }}>
         <ShapeSource id="trail" shape={shape}>
           <LineLayer id="trail-line" style={{ lineColor: '#5A5A5A' }} />
         </ShapeSource>
@@ -233,13 +233,10 @@ describe('web ShapeSource and layers', () => {
     expect(mapA.layers).toHaveLength(4);
 
     const mapB = createStubMap();
-    rerender(<JourneyLikeTree map={mapB} />);
-
-    // Child (layer) effects re-run before parent (source) effects on the swap,
-    // so sources land first and layers wait for the styledata event that a
-    // real mapbox-gl map fires after any source addition
+    rerender(<JourneyLikeTree map={mapB} styleGeneration={0} />);
+    expect(mapB.sources.size).toBe(0);
+    rerender(<JourneyLikeTree map={mapB} styleGeneration={1} />);
     expect(mapB.sources.size).toBe(3);
-    act(() => mapB.fire('styledata'));
     expect(mapB.layers.map((layer) => layer.id)).toEqual([
       'trail-line',
       'leg-line',
@@ -248,14 +245,12 @@ describe('web ShapeSource and layers', () => {
     ]);
   });
 
-  it('re-ensures sources and layers after a style wipe via styledata', () => {
+  it('re-adds sources and layers when a new style loads', () => {
     const map = createStubMap();
-    render(<JourneyLikeTree map={map} />);
-
-    // Simulate setStyle wiping everything
+    const { rerender } = render(<JourneyLikeTree map={map} />);
     map.layers.length = 0;
     map.sources.clear();
-    act(() => map.fire('styledata'));
+    rerender(<JourneyLikeTree map={map} styleGeneration={2} />);
 
     expect(map.sources.size).toBe(3);
     expect(map.layers.map((layer) => layer.id)).toEqual([
@@ -310,7 +305,7 @@ describe('web ShapeSource and layers', () => {
   it('still applies a shape prop change as exactly one setData', () => {
     const map = createStubMap();
     const tree = (shape: GeoJSON.Feature | GeoJSON.FeatureCollection) => (
-      <MapContext.Provider value={{ map: map as never }}>
+      <MapContext.Provider value={{ map: map as never, styleGeneration: 1 }}>
         <ShapeSource id="trail" shape={shape}>
           <LineLayer id="trail-line" style={{ lineColor: '#5A5A5A' }} />
         </ShapeSource>
@@ -347,7 +342,7 @@ describe('web ShapeSource and layers', () => {
     });
 
     render(
-      <MapContext.Provider value={{ map: map as never }}>
+      <MapContext.Provider value={{ map: map as never, styleGeneration: 1 }}>
         <ShapeSource id="broken-spec-source" shape={FC} />
       </MapContext.Provider>,
     );
@@ -374,7 +369,7 @@ describe('web ShapeSource and layers', () => {
     map.styleMutable = false;
 
     render(
-      <MapContext.Provider value={{ map: map as never }}>
+      <MapContext.Provider value={{ map: map as never, styleGeneration: 1 }}>
         <ShapeSource id="pre-parse-source" shape={FC} />
       </MapContext.Provider>,
     );
@@ -393,7 +388,7 @@ describe('web ShapeSource and layers', () => {
     const map = createStubMap();
 
     const tree = (
-      <MapContext.Provider value={{ map: map as never }}>
+      <MapContext.Provider value={{ map: map as never, styleGeneration: 1 }}>
         <ShapeSource
           id="native-parity-source"
           shape={FC}
@@ -415,23 +410,14 @@ describe('web ShapeSource and layers', () => {
     warn.mockRestore();
   });
 
-  it('warns when a layer has neither an enclosing ShapeSource nor a sourceID', () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  it('uses the composite source by default outside a source', () => {
     const map = createStubMap();
-
     render(
-      <MapContext.Provider value={{ map: map as never }}>
-        <LineLayer id="orphan-line" style={{ lineColor: '#FFA500' }} />
+      <MapContext.Provider value={{ map: map as never, styleGeneration: 1 }}>
+        <LineLayer id="roads" sourceLayerID="road" />
       </MapContext.Provider>,
     );
-
-    expect(
-      warn.mock.calls.filter((call) =>
-        String(call[0]).includes('"orphan-line" has no source'),
-      ),
-    ).toHaveLength(1);
-    expect(map.addLayer).not.toHaveBeenCalled();
-    warn.mockRestore();
+    expect(map.layers[0]?.source).toBe('composite');
   });
 
   it('recovers from a styledata burst that ends unsettled via the idle listener', () => {

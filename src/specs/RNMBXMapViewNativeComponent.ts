@@ -56,6 +56,7 @@ export interface NativeProps extends ViewProps {
   rotateEnabled?: OptionalProp<boolean>;
   pitchEnabled?: OptionalProp<boolean>;
   maxPitch?: OptionalProp<Double>;
+  minPitch?: OptionalProp<Double>;
 
   deselectAnnotationOnTap?: OptionalProp<boolean>;
 
@@ -65,8 +66,13 @@ export interface NativeProps extends ViewProps {
   localizeLabels?: UnsafeMixed<LocalizeLabels>;
 
   styleURL?: OptionalProp<string>;
+  symbolScaleBehavior?: UnsafeMixed<any>;
+  styleGlyphURL?: OptionalProp<string>;
+  debugOptions?: UnsafeMixed<string[]>;
 
   gestureSettings?: UnsafeMixed<GestureSettings>;
+
+  transparent?: OptionalProp<boolean>;
 
   // Android only
   surfaceView?: OptionalProp<boolean>;

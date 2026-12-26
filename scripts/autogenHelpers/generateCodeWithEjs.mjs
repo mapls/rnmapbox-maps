@@ -72,6 +72,14 @@ const ANDROID_V10_OUTPUT_PATH = path.join(
 
 const JS_OUTPUT_PATH = path.join(__dirname, ...OUTPUT_PREFIX, 'src', 'utils');
 
+const WEB_OUTPUT_PATH = path.join(
+  __dirname,
+  ...OUTPUT_PREFIX,
+  'src',
+  'web',
+  'utils',
+);
+
 /**
  * @param {string[]|undefined} only
  */
@@ -321,7 +329,7 @@ function isTranslate(attrName) {
 const UnsupportedProperties = [
   'raster-particle-elevation', // should be supported in v11 11.7.0 but it's not yet implemented in SDK
 
-  'raster-elevation-reference', // spec says ios 11.19.0 but not present in SDK 11.23.1
+  'raster-elevation-reference', // spec says ios 11.19.0 but not present in SDK 11.33.0
 ];
 
 // Properties marked as private in the style-spec but supported by native SDKs
@@ -539,6 +547,11 @@ export default async function generateCodeWithEjs(layers) {
     {
       input: path.join(TMPL_PATH, 'styleMap.ts.ejs'),
       output: path.join(JS_OUTPUT_PATH, 'styleMap.ts'),
+      only: ['v10', 'v11'],
+    },
+    {
+      input: path.join(TMPL_PATH, 'webStyleMap.ts.ejs'),
+      output: path.join(WEB_OUTPUT_PATH, 'webStyleMap.ts'),
       only: ['v10', 'v11'],
     },
   ];

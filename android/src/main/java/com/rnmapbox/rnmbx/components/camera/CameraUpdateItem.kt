@@ -1,6 +1,8 @@
 package com.rnmapbox.rnmbx.components.camera
 
 import android.animation.Animator
+import android.animation.TimeInterpolator
+import android.animation.ValueAnimator
 import com.mapbox.maps.plugin.animation.MapAnimationOptions
 import com.mapbox.maps.MapboxMap
 import com.mapbox.maps.plugin.animation.CameraAnimationsPlugin
@@ -35,7 +37,8 @@ class CameraUpdateItem(
     private val mCameraUpdate: CameraOptions,
     val duration: Int,
     private val mCallback: Animator.AnimatorListener?,
-    @param:CameraMode.Mode private val mCameraMode: Int
+    @param:CameraMode.Mode private val mCameraMode: Int,
+    private val mFlightEasing: TimeInterpolator? = null
 ) : RunnableFuture<Void?> {
     private var isCameraActionFinished = false
     private var isCameraActionCancelled = false
@@ -82,12 +85,14 @@ class CameraUpdateItem(
         }
         val animationOptions = MapAnimationOptions.Builder();
 
-        // animateCamera / easeCamera only allows positive duration
+        // A zero-duration flyTo writes center and zoom as separate setCamera
+        // calls. The center write runs while zoom is still 0, and Mapbox's
+        // height-only constraint then keeps latitude at 0, so the opening
+        // camera never lands. Jump once, as iOS does for mode none.
+        // Returning also skips the flight below: duration 0 used to start both.
         if (duration == 0 || mCameraMode == CameraMode.MOVE || mCameraMode == CameraMode.NONE) {
-            map.flyToV11(mCameraUpdate, animationOptions.apply {
-                duration(0)
-            },
-            callback)
+            jumpTo(map, callback)
+            return
         }
 
         // On iOS a duration of -1 means default or dynamic duration (based on flight-path length)
@@ -96,6 +101,7 @@ class CameraUpdateItem(
             animationOptions.apply { duration(duration.toLong()) }
         }
         if (mCameraMode == CameraMode.FLIGHT) {
+            mFlightEasing?.let { animationOptions.interpolator(it) }
             map.flyToV11(mCameraUpdate, animationOptions, callback)
         } else if (mCameraMode == CameraMode.LINEAR) {
             map.easeToV11(
@@ -109,6 +115,15 @@ class CameraUpdateItem(
                 callback
             )
         }
+    }
+
+    private fun jumpTo(map: MapboxMap, callback: Animator.AnimatorListener) {
+        val animator = ValueAnimator.ofFloat(0f, 0f)
+        callback.onAnimationStart(animator)
+        // setCamera alone leaves a running flight in charge, which would then pull the camera back
+        map.cameraAnimationsPlugin { cancelAllAnimators() }
+        map.setCamera(mCameraUpdate)
+        callback.onAnimationEnd(animator)
     }
 
     override fun cancel(mayInterruptIfRunning: Boolean): Boolean {

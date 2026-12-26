@@ -97,7 +97,7 @@ type Padding = {
   paddingBottom: number; /* Bottom padding in points */
 }
 ```
-The viewport padding in points.
+The viewport padding in points. An omitted edge keeps its current padding.
 
 
   
@@ -122,6 +122,18 @@ The duration the map takes to animate to a new configuration.
 The easing or path the camera uses to animate to a new configuration.
 
 [Camera Animation](../examples/V10/CameraAnimation)
+  
+### animationEasing
+
+```tsx
+| 'linear'
+| 'easeIn'
+| 'easeOut'
+| 'easeInOut'
+```
+The timing curve for a `flyTo` animation. Omit it to keep the platform default.
+
+
   
 ### followUserLocation
 
@@ -218,9 +230,10 @@ compatibility; the root `padding` prop should be used instead. */
   heading: number; /* Heading (bearing, orientation) of the map, measured in degrees clockwise from true north. */
   pitch: number; /* The pitch toward the horizon measured in degrees, with 0 degrees resulting in a top-down view for a two-dimensional map. */
   zoomLevel: number; /* The zoom level of the map. */
-  padding: signature; /* The viewport padding in points. */
+  padding: {paddingLeft: number, paddingRight: number, paddingTop: number, paddingBottom: number}; /* The viewport padding in points. An omitted edge keeps its current padding. */
   animationDuration: number; /* The duration the map takes to animate to a new configuration. */
   animationMode: 'flyTo' \| 'easeTo' \| 'linearTo' \| 'moveTo' \| 'none'; /* The easing or path the camera uses to animate to a new configuration. */
+  animationEasing: 'linear' \| 'easeIn' \| 'easeOut' \| 'easeInOut'; /* The timing curve for a `flyTo` animation. Omit it to keep the platform default. */
 }
 ```
 The configuration that the camera falls back on, if no other values are specified.

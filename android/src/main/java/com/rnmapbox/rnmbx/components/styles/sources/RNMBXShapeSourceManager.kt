@@ -16,6 +16,7 @@ import com.rnmapbox.rnmbx.shapeAnimators.ShapeAnimatorManager
 import com.rnmapbox.rnmbx.utils.ExpressionParser
 import com.rnmapbox.rnmbx.utils.Logger
 import com.rnmapbox.rnmbx.utils.ViewTagResolver
+import com.rnmapbox.rnmbx.utils.extensions.asDoubleOrNull
 import java.net.MalformedURLException
 import java.net.URL
 import java.util.ArrayList
@@ -79,6 +80,7 @@ class RNMBXShapeSourceManager(private val mContext: ReactApplicationContext, val
 
     @ReactProp(name = "url")
     override fun setUrl(source: RNMBXShapeSource, urlStr: Dynamic) {
+        if (urlStr.isNull) return
         try {
             source.setURL(URL(urlStr.asString()))
         } catch (e: MalformedURLException) {
@@ -103,16 +105,31 @@ class RNMBXShapeSourceManager(private val mContext: ReactApplicationContext, val
 
     @ReactProp(name = "clusterRadius")
     override fun setClusterRadius(source: RNMBXShapeSource, radius: Dynamic) {
-        source.setClusterRadius(radius.asInt().toLong())
+        source.setClusterRadius(if (radius.isNull) null else radius.asInt().toLong())
     }
 
     @ReactProp(name = "clusterMaxZoomLevel")
     override fun setClusterMaxZoomLevel(source: RNMBXShapeSource, clusterMaxZoom: Dynamic) {
-        source.setClusterMaxZoom(clusterMaxZoom.asInt().toLong())
+        source.setClusterMaxZoom(if (clusterMaxZoom.isNull) null else clusterMaxZoom.asInt().toLong())
+    }
+
+    @ReactProp(name = "clusterMinPoints")
+    override fun setClusterMinPoints(source: RNMBXShapeSource, clusterMinPoints: Dynamic) {
+        if (clusterMinPoints.isNull) return
+        source.setClusterMinPoints(clusterMinPoints.asInt().toLong())
+    }
+
+    @ReactProp(name = "promoteId")
+    override fun setPromoteId(source: RNMBXShapeSource, value: Dynamic) {
+        source.promoteId = promoteIdFrom(value)
     }
 
     @ReactProp(name = "clusterProperties")
     override fun setClusterProperties(source: RNMBXShapeSource, map: Dynamic) {
+        if (map.isNull) {
+            source.setClusterProperties(null)
+            return
+        }
         val mapValue = map.asMap()
         if (mapValue == null) {
             Logger.e(LOG_TAG, "clusterProperties map is null")
@@ -157,27 +174,27 @@ class RNMBXShapeSourceManager(private val mContext: ReactApplicationContext, val
 
     @ReactProp(name = "maxZoomLevel")
     override fun setMaxZoomLevel(source: RNMBXShapeSource, maxZoom: Dynamic) {
-        source.setMaxZoom(maxZoom.asInt().toLong())
+        source.setMaxZoom(if (maxZoom.isNull) null else maxZoom.asInt().toLong())
     }
 
     @ReactProp(name = "minZoomLevel")
     override fun setMinZoomLevel(source: RNMBXShapeSource, minZoom: Dynamic) {
-        source.setMinZoom(minZoom.asInt().toLong())
+        source.setMinZoom(if (minZoom.isNull) null else minZoom.asInt().toLong())
     }
 
     @ReactProp(name = "buffer")
     override fun setBuffer(source: RNMBXShapeSource, buffer: Dynamic) {
-        source.setBuffer(buffer.asInt().toLong())
+        source.setBuffer(if (buffer.isNull) null else buffer.asInt().toLong())
     }
 
     @ReactProp(name = "tolerance")
     override fun setTolerance(source: RNMBXShapeSource, tolerance: Dynamic) {
-        source.setTolerance(tolerance.asDouble())
+        source.setTolerance(tolerance.asDoubleOrNull())
     }
 
     @ReactProp(name = "lineMetrics")
     override fun setLineMetrics(source: RNMBXShapeSource, lineMetrics: Dynamic) {
-        source.setLineMetrics(lineMetrics.asBoolean())
+        source.setLineMetrics(if (lineMetrics.isNull) null else lineMetrics.asBoolean())
     }
 
     @ReactProp(name = "hasPressListener")
@@ -187,6 +204,10 @@ class RNMBXShapeSourceManager(private val mContext: ReactApplicationContext, val
 
     @ReactProp(name = "hitbox")
     override fun setHitbox(source: RNMBXShapeSource, map: Dynamic) {
+        if (map.isNull) {
+            source.setHitbox(null)
+            return
+        }
         val mapValue = map.asMap()
         if (mapValue == null) {
             Logger.e(LOG_TAG, "hitbox map is null")

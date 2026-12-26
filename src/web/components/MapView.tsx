@@ -1,15 +1,155 @@
-import React from 'react';
-import mapboxgl, { type MapMouseEvent, type LngLatLike } from 'mapbox-gl';
+import React, { type ReactNode } from 'react';
+import { View, type StyleProp, type ViewStyle } from 'react-native';
+import mapboxgl from 'mapbox-gl';
 
-import type { Position } from '../../types/Position';
-import MapContext from '../MapContext';
 import { MarkerManager } from '../MarkerManager';
-import * as RNMapView from '../../components/MapView';
+import MapContext from '../MapContext';
+import { injectMapboxGLStyles } from '../injectMapboxGLStyles';
+import { warnUnimplemented } from '../UnimplementedComponent';
+import type {
+  MapState,
+  RegionPayload,
+  ScreenPointPayload,
+} from '../../components/MapView';
+import type { FilterExpression } from '../../utils/MapboxStyles';
+import { type Position } from '../../types/Position';
 
-/**
- * MapView backed by Mapbox GL KS
- */
-type styleURLProps = { styleURL: string };
+const defaultStyleURL = 'mapbox://styles/mapbox/streets-v11';
+
+type PressFeature = GeoJSON.Feature<GeoJSON.Point, ScreenPointPayload>;
+type RegionFeature = GeoJSON.Feature<GeoJSON.Point, RegionPayload>;
+
+type Props = {
+  style?: StyleProp<ViewStyle>;
+  recoverOnContextLost?: boolean;
+  styleURL?: string;
+  styleJSON?: string;
+  symbolScaleBehavior?: 'system' | { fixed: number };
+  styleGlyphURL?: string;
+  projection?: 'mercator' | 'globe';
+  children?: ReactNode;
+  onPress?: (feature: PressFeature) => void;
+  onLongPress?: (feature: PressFeature) => void;
+  onCameraChanged?: (state: MapState) => void;
+  onMapIdle?: (state: MapState) => void;
+  onRegionWillChange?: (feature: RegionFeature) => void;
+  onRegionIsChanging?: (feature: RegionFeature) => void;
+  onRegionDidChange?: (feature: RegionFeature) => void;
+  onWillStartLoadingMap?: () => void;
+  onDidFinishLoadingMap?: () => void;
+  onDidFailLoadingMap?: () => void;
+  onMapLoadingError?: () => void;
+  onDidFinishLoadingStyle?: () => void;
+  onDidFinishRenderingFrame?: () => void;
+  onDidFinishRenderingFrameFully?: () => void;
+  onDidFinishRenderingMapFully?: () => void;
+};
+
+type BBox = [number, number, number, number];
+
+const reloadWholeStyle = { diff: false } as Parameters<
+  mapboxgl.Map['setStyle']
+>[1];
+
+function parseStyleJSON(json: string) {
+  return JSON.parse(json) as mapboxgl.StyleSpecification;
+}
+
+function styleFromProps({ styleURL, styleJSON }: Props) {
+  if (styleURL) {
+    // Native accepts a style JSON string in styleURL as well
+    return styleURL.trimStart().startsWith('{')
+      ? parseStyleJSON(styleURL)
+      : styleURL;
+  }
+  if (styleJSON) {
+    return parseStyleJSON(styleJSON);
+  }
+  return defaultStyleURL;
+}
+
+function symbolScaleFactor({ symbolScaleBehavior }: Props) {
+  if (symbolScaleBehavior === 'system') {
+    warnUnimplemented("MapView symbolScaleBehavior 'system'");
+    return 1;
+  }
+  return symbolScaleBehavior?.fixed ?? 1;
+}
+
+function toPosition(lngLat: mapboxgl.LngLat): Position {
+  return [lngLat.lng, lngLat.lat];
+}
+
+function visibleBounds(map: mapboxgl.Map): [Position, Position] {
+  const bounds = map.getBounds();
+  if (!bounds) {
+    return [
+      [0, 0],
+      [0, 0],
+    ];
+  }
+  return [toPosition(bounds.getNorthEast()), toPosition(bounds.getSouthWest())];
+}
+
+function mapState(map: mapboxgl.Map, isGestureActive: boolean): MapState {
+  const [ne, sw] = visibleBounds(map);
+  return {
+    properties: {
+      center: toPosition(map.getCenter()),
+      bounds: { ne, sw },
+      zoom: map.getZoom(),
+      heading: map.getBearing(),
+      pitch: map.getPitch(),
+    },
+    gestures: { isGestureActive },
+    timestamp: Date.now(),
+  };
+}
+
+function regionFeature(
+  map: mapboxgl.Map,
+  isUserInteraction: boolean,
+): RegionFeature {
+  return {
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: toPosition(map.getCenter()) },
+    properties: {
+      zoomLevel: map.getZoom(),
+      heading: map.getBearing(),
+      pitch: map.getPitch(),
+      animated: !isUserInteraction,
+      isUserInteraction,
+      visibleBounds: visibleBounds(map),
+    },
+  };
+}
+
+function pressFeature(event: mapboxgl.MapMouseEvent): PressFeature {
+  return {
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: toPosition(event.lngLat) },
+    properties: { screenPointX: event.point.x, screenPointY: event.point.y },
+  };
+}
+
+function nonEmptyFilter(filter: FilterExpression | [] | undefined) {
+  return Array.isArray(filter) && filter.length > 0
+    ? (filter as mapboxgl.FilterSpecification)
+    : undefined;
+}
+
+function featureCollection(
+  features: GeoJSON.Feature[],
+): GeoJSON.FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: features.map((feature) =>
+      'toJSON' in feature && typeof feature.toJSON === 'function'
+        ? feature.toJSON()
+        : feature,
+    ),
+  };
+}
 
 interface LayerColorState {
   layerId: string;
@@ -17,54 +157,35 @@ interface LayerColorState {
   originalValue: any;
 }
 
-class MapView extends React.Component<
-  RNMapView.default & {
-    styleURL: string;
-    children: React.JSX.Element;
-    onPress: (e: GeoJSON.Feature) => void;
-    onCameraChanged: (e: RNMapView.MapState) => void;
-    onMapIdle: (e: RNMapView.MapState) => void;
-    onWillStartLoadingMap?: () => void;
-    onDidFinishLoadingMap?: () => void;
-    _setStyleURL: (props: styleURLProps) => void;
-    setMonochrome: (enabled: boolean) => void;
-    recoverOnContextLost?: boolean;
-  } & {
-    map?: mapboxgl.Map | null;
-  }
-> {
-  state = { map: null };
+type MapViewState = {
+  map?: mapboxgl.Map;
+  markerManager?: MarkerManager;
+  styleGeneration: number;
+};
+
+type RecoveryOptions = Partial<mapboxgl.MapOptions> & {
+  padding: mapboxgl.PaddingOptions;
+};
+
+class MapView extends React.Component<Props, MapViewState> {
+  state: MapViewState = { styleGeneration: 0 };
+  // Children cache images and style properties across map replacements.
+  private styleGeneration = 0;
   mapContainer: HTMLElement | null = null;
   map: mapboxgl.Map | null = null;
+
   originalLandColors: LayerColorState[] = [];
   // The land tint the map should currently show; null means the style's own
   // colors. Applied idempotently, so deferred/repeated applies are harmless.
   _desiredLandColor: string | null = null;
-  // rAF throttling for camera updates
-  _rafId: number | null = null;
-  _pendingMove = false;
   // Bound visibility handler for cleanup
   _onVisibilityChange: (() => void) | null = null;
-  // Pre-allocated state objects to avoid per-frame GC pressure
-  _moveState: RNMapView.MapState = {
-    properties: {
-      center: [0, 0],
-      zoom: 0,
-      pitch: 0,
-      heading: 0,
-      bounds: { ne: [0, 0], sw: [0, 0] },
-    },
-    gestures: { isGestureActive: false },
-  };
-  markerManager: MarkerManager | null = null;
-  // Stable context value to avoid re-rendering children unnecessarily
-  _contextValue: { map?: mapboxgl.Map; markerManager?: MarkerManager } = {};
   // WebGL context-loss recovery state
   _contextLost = false;
   _graceTimer: number | null = null;
   _retryTimer: number | null = null;
   _recreateAttempts = 0;
-  _pendingRecreateOpts: Partial<mapboxgl.MapOptions> | null = null;
+  _pendingRecreateOpts: RecoveryOptions | null = null;
 
   // Give the browser a chance to fire webglcontextrestored (mapbox-gl fully
   // self-heals on it) before recreating the map ourselves.
@@ -76,7 +197,7 @@ class MapView extends React.Component<
 
   componentDidMount() {
     if (!this.mapContainer) {
-      console.error('MapView - mapContainer should is null');
+      console.error('MapView - mapContainer is null');
       return;
     }
 
@@ -87,26 +208,29 @@ class MapView extends React.Component<
       document.addEventListener('visibilitychange', this._onVisibilityChange);
     }
 
+    injectMapboxGLStyles();
     this._tryCreateMap();
   }
 
-  _createMap = (cameraOpts?: Partial<mapboxgl.MapOptions>) => {
-    const { styleURL } = this.props;
+  _createMap = (cameraOpts?: RecoveryOptions) => {
     if (!this.mapContainer) {
       throw new Error('MapView - mapContainer is null');
     }
 
+    const { padding, ...camera } = cameraOpts ?? {};
     const map = new mapboxgl.Map({
       container: this.mapContainer,
-      style: styleURL || 'mapbox://styles/mapbox/streets-v12',
+      style: styleFromProps(this.props),
+      scaleFactor: symbolScaleFactor(this.props),
       maxPitch: 60,
-      antialias: false,
-      ...cameraOpts,
+      ...camera,
+      projection: this.props.projection,
     });
 
-    /* eslint-disable dot-notation */
-    map.touchZoomRotate['_tapDragZoom']['_enabled'] = false;
-
+    if (padding) map.setPadding(padding);
+    if (map.touchZoomRotate) {
+      map.touchZoomRotate._tapDragZoom._enabled = false;
+    }
     if (this.props.recoverOnContextLost) {
       map.on('webglcontextlost', () => {
         console.log('MapView: webgl context lost, waiting for restore.');
@@ -121,93 +245,262 @@ class MapView extends React.Component<
       });
     }
 
-    map.on('mousedown', (e: MapMouseEvent) => {
-      // @ts-expect-error - classList is actually present, TypeScript lies.
-      if (!e.originalEvent.target.classList.contains('mapboxgl-canvas')) {
-        return;
-      }
-
-      const point: GeoJSON.Feature<GeoJSON.Point> = {
-        type: 'Feature',
-        geometry: {
-          type: 'Point',
-          coordinates: [e.lngLat.lng, e.lngLat.lat],
-        },
-        properties: {},
-      };
-      this.handleMapPress(point);
+    this.map = map;
+    this.setState({
+      map,
+      markerManager: new MarkerManager(map),
+      styleGeneration: 0,
     });
-
-    // Full state snapshot — only used for idle (includes expensive getBounds)
-    const fullMapState = (): RNMapView.MapState => {
-      const c = map.getCenter();
-      const b = map.getBounds()!;
-      const ne = b.getNorthEast();
-      const sw = b.getSouthWest();
-      return {
-        properties: {
-          center: [c.lng, c.lat],
-          zoom: map.getZoom(),
-          pitch: map.getPitch(),
-          heading: map.getBearing(),
-          bounds: { ne: [ne.lng, ne.lat], sw: [sw.lng, sw.lat] },
-        },
-        gestures: { isGestureActive: false },
-      };
-    };
-
-    // Throttle camera updates to animation frames — reuse pre-allocated object
-    const onMove = () => {
-      this._pendingMove = true;
-      if (this._rafId == null) {
-        this._rafId = window.requestAnimationFrame(() => {
-          this._rafId = null;
-          if (this._pendingMove) {
-            this._pendingMove = false;
-            // Mutate pre-allocated state in-place — no allocations
-            const c = map.getCenter();
-            const props = this._moveState.properties;
-            (props.center as number[])[0] = c.lng;
-            (props.center as number[])[1] = c.lat;
-            props.zoom = map.getZoom();
-            props.pitch = map.getPitch();
-            props.heading = map.getBearing();
-            this.handleCameraChanged(this._moveState);
-          }
-        });
-      }
-    };
-
-    map.on('move', onMove);
-    map.on('idle', () => this.handleMapOnIdle(fullMapState()));
-    // Use styledataloading to avoid repeated styledata storms
-    map.on('styledataloading', () => {
-      const { onWillStartLoadingMap } = this.props;
-      if (onWillStartLoadingMap) {
-        onWillStartLoadingMap();
-      }
-    });
-
-    map.on('load', () => {
-      const { onDidFinishLoadingMap } = this.props;
-      if (onDidFinishLoadingMap) {
-        onDidFinishLoadingMap();
-      }
-    });
-
-    // Fires on the initial style load and on every setStyle rebuild (and thus
-    // on the first load of a recreated map after context loss). Originals
-    // captured from the previous style are invalid on a fresh one.
     map.on('style.load', () => {
       this.originalLandColors = [];
       this._applyDesiredLandColor();
+      this.applyStyleGlyphURL(map);
+      this.styleGeneration += 1;
+      this.setState({ styleGeneration: this.styleGeneration });
+      this.props.onDidFinishLoadingStyle?.();
     });
-
-    this.map = map;
-    this.markerManager = new MarkerManager(map);
-    this._contextValue = { map, markerManager: this.markerManager };
-    this.setState({ map });
+    this.addEventListeners(map);
+    this.props.onWillStartLoadingMap?.();
   };
+
+  addEventListeners(map: mapboxgl.Map) {
+    const isUserInteraction = (event: { originalEvent?: unknown }) =>
+      event.originalEvent !== undefined;
+    map.on('click', (event) => {
+      if (event.originalEvent.target === map.getCanvas()) {
+        this.props.onPress?.(pressFeature(event));
+      }
+    });
+    map.on('contextmenu', (event) =>
+      this.props.onLongPress?.(pressFeature(event)),
+    );
+    map.on('movestart', (event) =>
+      this.props.onRegionWillChange?.(
+        regionFeature(map, isUserInteraction(event)),
+      ),
+    );
+    map.on('move', (event) => {
+      this.props.onRegionIsChanging?.(
+        regionFeature(map, isUserInteraction(event)),
+      );
+      this.props.onCameraChanged?.(mapState(map, isUserInteraction(event)));
+    });
+    map.on('moveend', (event) =>
+      this.props.onRegionDidChange?.(
+        regionFeature(map, isUserInteraction(event)),
+      ),
+    );
+    map.on('idle', () => {
+      this.props.onMapIdle?.(mapState(map, false));
+      this.props.onDidFinishRenderingFrameFully?.();
+      this.props.onDidFinishRenderingMapFully?.();
+    });
+    map.on('load', () => this.props.onDidFinishLoadingMap?.());
+    map.on('error', () => {
+      this.props.onDidFailLoadingMap?.();
+      this.props.onMapLoadingError?.();
+    });
+    map.on('render', () => this.props.onDidFinishRenderingFrame?.());
+  }
+
+  applyStyleGlyphURL(map: mapboxgl.Map) {
+    if (this.props.styleGlyphURL) {
+      map.setGlyphsUrl(this.props.styleGlyphURL);
+    }
+  }
+
+  componentDidUpdate(prevProps: Props) {
+    if (!this.map) {
+      return;
+    }
+    if (
+      prevProps.styleURL !== this.props.styleURL ||
+      prevProps.styleJSON !== this.props.styleJSON
+    ) {
+      this.map.setStyle(styleFromProps(this.props), reloadWholeStyle);
+    } else if (
+      prevProps.styleGlyphURL !== this.props.styleGlyphURL &&
+      this.state.styleGeneration > 0
+    ) {
+      this.applyStyleGlyphURL(this.map);
+    }
+    const scaleFactor = symbolScaleFactor(this.props);
+    if (this.map.getScaleFactor() !== scaleFactor) {
+      this.map.setScaleFactor(scaleFactor);
+    }
+    if (prevProps.projection !== this.props.projection) {
+      this.map.setProjection(this.props.projection ?? null);
+    }
+  }
+
+  async getPointInView(coordinate: Position): Promise<Position> {
+    const point = this.requireMap().project(coordinate as [number, number]);
+    return [point.x, point.y];
+  }
+
+  async getCoordinateFromView(point: Position): Promise<Position> {
+    return toPosition(this.requireMap().unproject(point as [number, number]));
+  }
+
+  async getVisibleBounds(): Promise<[Position, Position]> {
+    return visibleBounds(this.requireMap());
+  }
+
+  async getZoom(): Promise<number> {
+    return this.requireMap().getZoom();
+  }
+
+  async getCenter(): Promise<Position> {
+    return toPosition(this.requireMap().getCenter());
+  }
+
+  async queryRenderedFeaturesAtPoint(
+    point: Position,
+    filter: FilterExpression | [] = [],
+    layerIDs: string[] = [],
+  ): Promise<GeoJSON.FeatureCollection> {
+    return featureCollection(
+      this.requireMap().queryRenderedFeatures(point as [number, number], {
+        filter: nonEmptyFilter(filter),
+        layers: layerIDs.length > 0 ? layerIDs : undefined,
+      }),
+    );
+  }
+
+  async queryRenderedFeaturesInRect(
+    bbox: BBox | [],
+    filter: FilterExpression | [] = [],
+    layerIDs: string[] | null = null,
+  ): Promise<GeoJSON.FeatureCollection> {
+    const options = {
+      filter: nonEmptyFilter(filter),
+      layers: layerIDs && layerIDs.length > 0 ? layerIDs : undefined,
+    };
+    const map = this.requireMap();
+    if (bbox.length === 0) {
+      return featureCollection(map.queryRenderedFeatures(options));
+    }
+    const [top, left, bottom, right] = bbox;
+    return featureCollection(
+      map.queryRenderedFeatures(
+        [
+          [left, top],
+          [right, bottom],
+        ],
+        options,
+      ),
+    );
+  }
+
+  async querySourceFeatures(
+    sourceId: string,
+    filter: FilterExpression | [] = [],
+    sourceLayerIDs: string[] = [],
+  ): Promise<GeoJSON.FeatureCollection> {
+    const map = this.requireMap();
+    const sourceLayers =
+      sourceLayerIDs.length > 0 ? sourceLayerIDs : [undefined];
+    return featureCollection(
+      sourceLayers.flatMap((sourceLayer) =>
+        map.querySourceFeatures(sourceId, {
+          sourceLayer,
+          filter: nonEmptyFilter(filter),
+        }),
+      ),
+    );
+  }
+
+  async queryTerrainElevation(coordinate: Position): Promise<number> {
+    const elevation = this.requireMap().queryTerrainElevation(
+      coordinate as [number, number],
+    );
+    if (elevation === null || elevation === undefined) {
+      throw new Error('@rnmapbox/maps: no terrain elevation at coordinate');
+    }
+    return elevation;
+  }
+
+  setSourceVisibility(
+    visible: boolean,
+    sourceId: string,
+    sourceLayerId: string | null = null,
+  ) {
+    const map = this.requireMap();
+    for (const layer of map.getStyle()?.layers ?? []) {
+      const isLayerOfSource =
+        'source' in layer &&
+        layer.source === sourceId &&
+        (sourceLayerId === null || layer['source-layer'] === sourceLayerId);
+      if (isLayerOfSource) {
+        map.setLayoutProperty(
+          layer.id,
+          'visibility',
+          visible ? 'visible' : 'none',
+        );
+      }
+    }
+  }
+
+  async setFeatureState(
+    featureId: string,
+    state: { [key: string]: unknown },
+    sourceId: string,
+    sourceLayerId: string | null = null,
+  ): Promise<void> {
+    this.requireMap().setFeatureState(
+      {
+        id: featureId,
+        source: sourceId,
+        sourceLayer: sourceLayerId ?? undefined,
+      },
+      state,
+    );
+  }
+
+  async getFeatureState(
+    featureId: string,
+    sourceId: string,
+    sourceLayerId: string | null = null,
+  ): Promise<Readonly<Record<string, unknown>>> {
+    return (
+      this.requireMap().getFeatureState({
+        id: featureId,
+        source: sourceId,
+        sourceLayer: sourceLayerId ?? undefined,
+      }) ?? {}
+    );
+  }
+
+  async removeFeatureState(
+    featureId: string,
+    stateKey: string | null,
+    sourceId: string,
+    sourceLayerId: string | null = null,
+  ): Promise<void> {
+    this.requireMap().removeFeatureState(
+      {
+        id: featureId,
+        source: sourceId,
+        sourceLayer: sourceLayerId ?? undefined,
+      },
+      stateKey ?? undefined,
+    );
+  }
+
+  async takeSnap(_writeToDisk = false): Promise<string> {
+    const map = this.requireMap();
+    return new Promise((resolve) => {
+      map.once('render', () => resolve(map.getCanvas().toDataURL()));
+      map.triggerRepaint();
+    });
+  }
+
+  requireMap(): mapboxgl.Map {
+    if (!this.map) {
+      throw new Error('@rnmapbox/maps: MapView is not mounted');
+    }
+    return this.map;
+  }
 
   _isContextLost(): boolean {
     if (!this.map) return false;
@@ -234,20 +527,18 @@ class MapView extends React.Component<
     if (document.visibilityState !== 'visible') return;
 
     console.log('MapView: webgl context not restored, recreating map.');
-    // CPU-side transform state, still valid on a lost context. min/max zoom
-    // must be baked into the constructor because Camera applies them only in
-    // componentDidMount and children do not remount on recovery.
+    // The CPU-side camera transform is still valid on a lost context.
     const center = this.map.getCenter();
     this._pendingRecreateOpts = {
       center: [center.lng, center.lat],
       zoom: this.map.getZoom(),
       bearing: this.map.getBearing(),
       pitch: this.map.getPitch(),
+      padding: this.map.getPadding(),
       minZoom: this.map.getMinZoom(),
       maxZoom: this.map.getMaxZoom(),
     };
-    this.markerManager?.destroy();
-    this.markerManager = null;
+    this.state.markerManager?.destroy();
     try {
       this.map.remove();
     } catch {}
@@ -262,6 +553,7 @@ class MapView extends React.Component<
     // visibilitychange handler re-enters once the tab is visible again.
     if (document.visibilityState !== 'visible' && this._pendingRecreateOpts)
       return;
+    this._clearTimers();
     try {
       this._createMap(this._pendingRecreateOpts ?? undefined);
       this._pendingRecreateOpts = null;
@@ -312,20 +604,13 @@ class MapView extends React.Component<
 
   componentWillUnmount() {
     this._clearTimers();
-    this.markerManager?.destroy();
-    this.markerManager = null;
+    this.state.markerManager?.destroy();
     if (this._onVisibilityChange) {
       document.removeEventListener(
         'visibilitychange',
         this._onVisibilityChange,
       );
       this._onVisibilityChange = null;
-    }
-    if (this._rafId != null) {
-      try {
-        cancelAnimationFrame(this._rafId);
-      } catch {}
-      this._rafId = null;
     }
     if (this.map) {
       try {
@@ -335,17 +620,12 @@ class MapView extends React.Component<
     }
   }
 
-  _setStyleURL = (props: styleURLProps) => {
+  _setStyleURL = (props: { styleURL: string }) => {
     // Not gated on isStyleLoaded(): that flag is false during the initial
     // style load, which would silently drop e.g. a theme toggle; mapbox-gl
     // handles setStyle at any point itself
     if (this.map && props.styleURL) {
-      this.map.setStyle(props.styleURL);
-      // A rebuild fires style.load, which re-applies the tint. A successful
-      // diff-mode setStyle fires no style.load yet still resets paint
-      // properties, so re-apply once the diff has settled.
-      this.originalLandColors = [];
-      this.map.once('idle', this._applyDesiredLandColor);
+      this.map.setStyle(props.styleURL, reloadWholeStyle);
     }
   };
 
@@ -516,60 +796,23 @@ class MapView extends React.Component<
     }
   }
 
-  handleMapPress(e: GeoJSON.Feature<GeoJSON.Point>) {
-    const { onPress } = this.props;
-    if (onPress) {
-      onPress(e);
-    }
-  }
-
-  handleCameraChanged(e: RNMapView.MapState) {
-    const { onCameraChanged } = this.props;
-    if (onCameraChanged) {
-      onCameraChanged(e);
-    }
-  }
-
-  handleMapOnIdle(e: RNMapView.MapState) {
-    const { onMapIdle } = this.props;
-    if (onMapIdle) {
-      onMapIdle(e);
-    }
-  }
-
-  getZoom(): number | undefined {
-    return this.map?.getZoom();
-  }
-
-  getPointInView(coordinate: Position): Promise<Position> {
-    return new Promise((resolve) => {
-      if (!this.map) {
-        resolve([0, 0]);
-        return;
-      }
-      const point = this.map.project(coordinate as LngLatLike);
-      resolve([point.x, point.y]);
-    });
-  }
-
   render() {
-    const { children } = this.props;
+    const { children, style } = this.props;
     const { map } = this.state;
     return (
-      <div
-        style={{ width: '100%', height: '100%' }}
-        ref={(el) => {
-          this.mapContainer = el;
-        }}
-      >
+      <View style={[{ flex: 1 }, style]}>
+        <div
+          style={{ position: 'absolute', inset: 0 }}
+          ref={(el) => {
+            this.mapContainer = el;
+          }}
+        />
         {map && (
-          <div style={{ position: 'absolute' }}>
-            <MapContext.Provider value={this._contextValue}>
-              {children}
-            </MapContext.Provider>
-          </div>
+          <MapContext.Provider value={this.state}>
+            {children}
+          </MapContext.Provider>
         )}
-      </div>
+      </View>
     );
   }
 }

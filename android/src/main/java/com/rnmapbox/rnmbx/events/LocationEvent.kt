@@ -6,18 +6,15 @@ import com.rnmapbox.rnmbx.events.constants.EventKeys
 import com.rnmapbox.rnmbx.events.constants.EventTypes
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.bridge.WritableNativeMap
-import java.util.*
 
 import com.rnmapbox.rnmbx.v11compat.location.*
 
-class LocationEvent(private val location: Location, private val mapView: RNMBXMapView?) : IEvent {
-    val uUID: UUID
-
-    init {
-        uUID = UUID.randomUUID()
-    }
-
-    constructor(location: Location) : this(location, null) {}
+class LocationEvent(
+    private val location: Location,
+    private val mapView: RNMBXMapView?,
+    private val heading: Double? = null
+) : IEvent {
+    constructor(location: Location, heading: Double? = null) : this(location, null, heading)
 
     override val iD
         get() =  mapView?.id ?: -1
@@ -27,18 +24,6 @@ class LocationEvent(private val location: Location, private val mapView: RNMBXMa
 
     override val type
         get() = EventTypes.USER_LOCATION_UPDATED
-
-    override val timestamp
-        get() =  System.currentTimeMillis()
-
-    override fun equals(event: IEvent): Boolean {
-        val other = event as LocationEvent
-        return uUID == other.uUID
-    }
-
-    fun equals(event: LocationEvent): Boolean {
-        return uUID == event.uUID
-    }
 
     override val payload: WritableMap
     get() {
@@ -50,11 +35,11 @@ class LocationEvent(private val location: Location, private val mapView: RNMBXMa
             coords.putDouble("altitude", it)
         }
         coords.putDouble("accuracy", location.accuracy.toDouble())
-        // A better solution will be to pull the heading from the compass engine,
-        // unfortunately the api is not publicly available in the mapbox sdk
         location.bearing?.let {
-            coords.putDouble("heading", it.toDouble())
             coords.putDouble("course", it.toDouble())
+        }
+        heading?.let {
+            coords.putDouble("heading", it)
         }
         location.speed?.let {
             coords.putDouble("speed", it.toDouble())
@@ -73,6 +58,6 @@ class LocationEvent(private val location: Location, private val mapView: RNMBXMa
     }
 
     override fun canCoalesce(): Boolean {
-        return true
+        return false
     }
 }

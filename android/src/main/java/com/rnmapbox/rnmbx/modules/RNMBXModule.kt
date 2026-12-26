@@ -14,13 +14,14 @@ import com.rnmapbox.rnmbx.modules.RNMBXLocationModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.Dynamic
+import com.facebook.react.bridge.ReadableType
+import com.mapbox.bindgen.Value
 import com.facebook.react.common.MapBuilder
 import com.mapbox.bindgen.None
 import com.mapbox.common.*
-import com.mapbox.maps.MapView
 import com.mapbox.maps.MapboxMap
 import com.mapbox.maps.Style
-import com.mapbox.maps.plugin.attribution.attribution
 import com.rnmapbox.rnmbx.components.camera.constants.CameraMode
 import com.rnmapbox.rnmbx.utils.Logger
 import java.util.HashMap
@@ -131,10 +132,10 @@ class RNMBXModule(private val mReactContext: ReactApplicationContext) : ReactCon
 
     @ReactMethod
     fun setTelemetryEnabled(telemetryEnabled: Boolean) {
-        mReactContext.runOnUiQueueThread {
-            val dummyView = MapView(mReactContext)
-            val telemetry = dummyView.attribution.getMapAttributionDelegate().telemetry()
-            telemetry.userTelemetryRequestState = telemetryEnabled
+        TelemetryUtils.setEventsCollectionState(telemetryEnabled) { response ->
+            if (response.isError) {
+                Logger.e(LOG_TAG, "setTelemetryEnabled failed: ${response.error}")
+            }
         }
     }
 
@@ -152,6 +153,29 @@ class RNMBXModule(private val mReactContext: ReactApplicationContext) : ReactCon
                     promise.reject("error", "RNMBXModule.clearError ${it.error}")
                 }
             }
+        }
+    }
+
+    /** Sets [MapboxCommonSettings.LANGUAGE] in the persistent settings storage, see https://docs.mapbox.com/help/dive-deeper/maps-internationalization/ */
+    @ReactMethod
+    fun setLanguage(language: Dynamic, promise: Promise) {
+        val settings = SettingsServiceFactory.getInstance(SettingsServiceStorageType.PERSISTENT)
+        val result = when (language.type) {
+            ReadableType.Null -> settings.erase(MapboxCommonSettings.LANGUAGE)
+            ReadableType.String -> settings.set(MapboxCommonSettings.LANGUAGE, Value(language.asString()!!))
+            ReadableType.Array -> {
+                val tags = language.asArray()!!
+                settings.set(MapboxCommonSettings.LANGUAGE, Value((0 until tags.size()).mapNotNull { tags.getString(it) }.map { Value(it) }))
+            }
+            else -> {
+                promise.reject("error", "setLanguage: language must be a string, an array of strings or null, got ${language.type}")
+                return
+            }
+        }
+        if (result.isValue) {
+            promise.resolve(null)
+        } else {
+            promise.reject("error", "setLanguage: ${result.error}")
         }
     }
 

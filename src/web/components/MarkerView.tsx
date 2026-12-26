@@ -19,6 +19,8 @@ import type { ManagedMarker, MarkerAnchor } from '../MarkerManager';
 type MarkerViewProps = {
   coordinate: [number, number];
   anchor?: { x: number; y: number };
+  minZoom?: number;
+  maxZoom?: number;
   children?: ReactElement;
   style?: ViewStyle;
   className?: string;
@@ -98,7 +100,7 @@ const xyToAnchorPoint = ({ x, y }: { x: number; y: number }): MarkerAnchor => {
 };
 
 function MarkerView(props: MarkerViewProps, ref: Ref<MarkerViewRef>) {
-  const { markerManager } = useContext(MapContext);
+  const { map, markerManager } = useContext(MapContext);
   const markerRef = useRef<ManagedMarker | null>(null);
 
   // Create the marker DOM element once; it survives map recreations so the
@@ -127,10 +129,7 @@ function MarkerView(props: MarkerViewProps, ref: Ref<MarkerViewRef>) {
 
   // Anchor is constructor-only, matching the previous Marker behavior
   const anchor: MarkerAnchor = useMemo(
-    () =>
-      props?.anchor?.x && props?.anchor?.y
-        ? xyToAnchorPoint(props.anchor)
-        : 'center',
+    () => (props.anchor ? xyToAnchorPoint(props.anchor) : 'center'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
@@ -161,6 +160,27 @@ function MarkerView(props: MarkerViewProps, ref: Ref<MarkerViewRef>) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markerManager]);
+
+  // Hide marker outside its zoom range
+  const { minZoom, maxZoom } = props;
+  useEffect(() => {
+    if (map === undefined || (minZoom === undefined && maxZoom === undefined)) {
+      return;
+    }
+    const { style } = element;
+    const updateVisibility = () => {
+      const zoom = map.getZoom();
+      const visible = zoom >= (minZoom ?? 0) && zoom <= (maxZoom ?? 22);
+      style.visibility = visible ? '' : 'hidden';
+    };
+    updateVisibility();
+    map.on('zoom', updateVisibility);
+
+    return () => {
+      map.off('zoom', updateVisibility);
+      style.visibility = '';
+    };
+  }, [map, element, minZoom, maxZoom]);
 
   // Expose a stable imperative handle delegating to the current marker
   useImperativeHandle(
@@ -253,6 +273,8 @@ function propsAreEqual(prev: MarkerViewProps, next: MarkerViewProps) {
   if ((pa?.x ?? -1) !== (na?.x ?? -1) || (pa?.y ?? -1) !== (na?.y ?? -1)) {
     return false;
   }
+  if (prev.minZoom !== next.minZoom || prev.maxZoom !== next.maxZoom)
+    return false;
   // ClassName change should re-render (for children portal and effects)
   if (prev.className !== next.className) {
     return false;
